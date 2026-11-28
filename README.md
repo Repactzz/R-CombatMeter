@@ -53,4 +53,4 @@ Manage individual character profiles and keep your preferred settings, colors an
 
 ## Discover more by Repact
 
-[R-UI](https://github.com/Repactzz/R-UI) — Interface enhancements for World of Warcraft: Forever.
+[R-UI](https://wowup.io/addons/2798029) — Interface enhancements for World of Warcraft: Forever.
