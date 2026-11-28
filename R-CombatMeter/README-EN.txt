@@ -12,7 +12,6 @@ CONTROLS
 - Positions and lock states persist across /reload.
 - Lock the group with the padlock. Drag the lower-right corner to resize the group.
 - Click the scroll icon to select past fights retained by the game, or return to live data.
-- Enemy portraits are cached from observed units; unavailable portraits use a neutral icon.
 - Click a player row to open an attached ability panel above that row, matching the meter size; click again to close. At the screen edge it may shrink or open below.
 - Open the guide to change accent and header colors, layout, or demo preview.
 - Settings > Profiles: select, reset or delete account-wide character profiles.
