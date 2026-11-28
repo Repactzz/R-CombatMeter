@@ -4,7 +4,7 @@ local unpack = unpack or table.unpack
 local db, guide, menu, detail, profilePanel
 local account, characterKey, activeProfile
 local overallRun, overallFrozen
-local showDetail, refreshDetail, showProfiles, useProfile, applyProfile, captureMob, tickMob
+local showDetail, refreshDetail, showProfiles, useProfile, applyProfile
 local windows = {}
 local live, pendingReset, lastZone, resetReason, resetRetry = false, false, nil, nil, 0
 local demo = false
@@ -16,7 +16,6 @@ local HEADER = {.075,.105,.13}
 local DEFAULT_ACC={.35,.86,.78}; local DEFAULT_HEADER={.075,.105,.13}
 local ICONS="Interface\\Icons\\"
 local UNKNOWN=134400
-local MOB_ICON=ICONS.."INV_Misc_Bone_HumanSkull_01"
 local MODES = {
     {title=L.DAMAGE, short=L.DMG_FIGHT, amount=L.DMG, rate="DPS", session=1, kind=0},
     {title=L.DAMAGE_OVERALL, short=L.DMG_RUN, amount=L.DMG, rate="DPS", session=0, kind=0},
@@ -91,7 +90,7 @@ local function button(parent, text, w,h, fn, tip)
     b:SetScript("OnLeave",function(self) self.bg:SetColorTexture(.13,.17,.20,.95); GameTooltip:Hide() end)
     return b
 end
-local function decorate(b,icon,color,portrait,selected)
+local function decorate(b,icon,color,selected)
     if not b.modeIcon then
         b.modeIcon=b:CreateTexture(nil,"ARTWORK")
         b.modeIcon:SetSize(18,18); b.modeIcon:SetPoint("LEFT",5,0)
@@ -99,12 +98,8 @@ local function decorate(b,icon,color,portrait,selected)
         b.selection:SetSize(2,18); b.selection:SetPoint("LEFT",0,0)
     end
     b.t:ClearAllPoints()
-    if icon or portrait then
-        b.modeIcon:SetTexture(icon or MOB_ICON); b.modeIcon:SetTexCoord(.07,.93,.07,.93)
-        if portrait and SetPortraitTextureFromCreatureDisplayID then
-            pcall(SetPortraitTextureFromCreatureDisplayID,b.modeIcon,portrait)
-            b.modeIcon:SetTexCoord(0,1,0,1)
-        end
+    if icon then
+        b.modeIcon:SetTexture(icon); b.modeIcon:SetTexCoord(.07,.93,.07,.93)
         b.modeIcon:Show()
         b.t:SetPoint("LEFT",29,0); b.t:SetPoint("RIGHT",-5,0); b.t:SetJustifyH("LEFT")
     else
@@ -461,47 +456,6 @@ local function updateWindow(f,data,active)
 end
 local DEMO_CLASSES={"PALADIN","ROGUE","MAGE","WARRIOR","HUNTER","PRIEST","DRUID","SHAMAN"}
 local DEMO_NAMES={"Repact","Fenrir","Wilmer","Eure","Astra","Lunaris","Thorn","Zephyr"}
-local mobModel, mobCandidate
-local function mobIdentity(unit)
-    if not UnitExists or not UnitName or not UnitCanAttack or not UnitGUID then return end
-    local ok,name,guid=pcall(function()
-        if not UnitExists(unit) then return end
-        local attack=UnitCanAttack("player",unit)
-        if not readable(attack) or not attack then return end
-        return UnitName(unit),UnitGUID(unit)
-    end)
-    if ok and readable(name) and type(name)=="string" and readable(guid) and type(guid)=="string"
-        and (guid:match("^Creature%-") or guid:match("^Vehicle%-")) then return name,guid end
-end
-captureMob=function(unit)
-    if not account or not SetPortraitTextureFromCreatureDisplayID then return end
-    local name,guid=mobIdentity(unit)
-    if not name or account.portraits[name] then return end
-    if mobCandidate then return end
-    if not mobModel then
-        local ok,model=pcall(CreateFrame,"PlayerModel",nil,UIParent)
-        if not ok or not model or not model.GetDisplayInfo or not model.SetUnit then return end
-        mobModel=model
-        mobModel:SetSize(1,1); mobModel:SetPoint("BOTTOMLEFT",UIParent,"BOTTOMLEFT",0,0)
-        mobModel:SetAlpha(0); mobModel:EnableMouse(false); mobModel:Show()
-    end
-    if mobModel.ClearModel then pcall(mobModel.ClearModel,mobModel) end
-    local ok=pcall(mobModel.SetUnit,mobModel,unit)
-    if ok then mobCandidate={unit=unit,name=name,guid=guid,wait=0} end
-end
-tickMob=function(dt)
-    if not mobCandidate then return end
-    local c=mobCandidate; c.wait=c.wait+dt
-    if c.wait<.20 then return end
-    local name,guid=mobIdentity(c.unit)
-    if guid~=c.guid or name~=c.name or c.wait>2 then mobCandidate=nil; return end
-    local ok,id=pcall(mobModel.GetDisplayInfo,mobModel)
-    if ok and num(id) and id>0 then
-        local n=0 for _ in pairs(account.portraits) do n=n+1 end
-        if n>=1500 then local k=next(account.portraits); if k then account.portraits[k]=nil end end
-        account.portraits[c.name]=id; mobCandidate=nil
-    end
-end
 local function availableHistory()
     local entries={}
     if not C_DamageMeter or not C_DamageMeter.GetAvailableCombatSessions then return entries end
@@ -512,7 +466,7 @@ local function availableHistory()
             local id,name=session.sessionID,session.name
             if num(id) then
                 if not readable(name) or type(name)~="string" or name=="" then name=L.FIGHT_NUMBER..id end
-                entries[#entries+1]={id=id,name=name,portrait=account and account.portraits[name]}
+                entries[#entries+1]={id=id,name=name}
             end
         end
     end
@@ -946,7 +900,7 @@ layout=function()
             f:SetPoint("TOPLEFT",UIParent,"TOPLEFT",x,y)
         end
         local m=MODES[c.mode]
-        f.mode.t:SetText(m.title.."  v"); decorate(f.mode,m.icon,m.color,nil,true); f.amountHead:SetText(m.amount); f.rateHead:SetText(m.rate)
+        f.mode.t:SetText(m.title.."  v"); decorate(f.mode,m.icon,m.color,true); f.amountHead:SetText(m.amount); f.rateHead:SetText(m.rate)
         paintLock(f.lock,locked(id))
         f.accent:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
         f.brand:SetTextColor(ACC[1],ACC[2],ACC[3])
@@ -1139,12 +1093,12 @@ showMenu=function(anchor,id,kind)
     end
     menu.anchor=anchor
     local opts={}
-    local function item(t,fn,icon,color,portrait,selected) opts[#opts+1]={t,fn,icon,color,portrait,selected} end
+    local function item(t,fn,icon,color,selected) opts[#opts+1]={t,fn,icon,color,selected} end
     if kind=="history" or kind=="historyPage" then
         local f=windows[id]; local entries=availableHistory()
         item((not f.historyID and "> " or "   ")..L.LIVE_CURRENT,function()
             f.historyID=nil; f.historyName=nil; f.offset=0; refresh()
-        end,ICONS.."INV_Misc_PocketWatch_01",nil,nil,not f.historyID)
+        end,nil,nil,not f.historyID)
         local pages=math.max(1,math.ceil(#entries/9))
         historyPage=clamp(historyPage,1,pages)
         if #entries==0 then item(L.NO_FIGHTS,function() end) end
@@ -1152,7 +1106,7 @@ showMenu=function(anchor,id,kind)
             local e=entries[i]
             item((f.historyID==e.id and "> " or "   ")..e.name,function()
                 f.historyID=e.id; f.historyName=e.name; f.offset=0; refresh()
-            end,MOB_ICON,nil,e.portrait,f.historyID==e.id)
+            end,nil,nil,f.historyID==e.id)
         end
         if historyPage>1 then item(L.PREV_PAGE,function() historyPage=historyPage-1; showMenu(anchor,id,"historyPage") end) end
         if historyPage<pages then item(L.NEXT_PAGE,function() historyPage=historyPage+1; showMenu(anchor,id,"historyPage") end) end
@@ -1161,7 +1115,7 @@ showMenu=function(anchor,id,kind)
             local mode=i
             item((db.windows[id].mode==mode and "> " or "   ")..m.title,function()
                 db.windows[id].mode=mode; windows[id].offset=0; layout(); refresh()
-            end,m.icon,m.color,nil,db.windows[id].mode==mode)
+            end,m.icon,m.color,db.windows[id].mode==mode)
         end
     else
         item(L.ATTACH_WINDOW,function()
@@ -1191,7 +1145,10 @@ showMenu=function(anchor,id,kind)
         local b=menu.items[i]
         if not b then b=button(menu,"",258,24,function() end); menu.items[i]=b end
         b:SetWidth(menuWidth-10); b:ClearAllPoints(); b:SetPoint("TOPLEFT",5,-5-(i-1)*26); b.t:SetText(opt[1])
-        decorate(b,opt[3],opt[4],opt[5],opt[6])
+        decorate(b,opt[3],opt[4],opt[5])
+        if (kind=="history" or kind=="historyPage") and opt[1]~=L.PREV_PAGE and opt[1]~=L.NEXT_PAGE then
+            b.t:ClearAllPoints(); b.t:SetPoint("LEFT",8,0); b.t:SetPoint("RIGHT",-5,0); b.t:SetJustifyH("LEFT")
+        end
         local action=opt[2]; b:SetScript("OnClick",function() menu:Hide(); action() end); b:Show()
     end
     menu:SetSize(menuWidth,10+#opts*26)
@@ -1413,7 +1370,7 @@ end
 local function init()
     RCombatMeterProfiles=RCombatMeterProfiles or {}
     account=RCombatMeterProfiles
-    account.profiles=account.profiles or {}; account.active=account.active or {}; account.portraits=account.portraits or {}; account.lastZones=account.lastZones or {}
+    account.profiles=account.profiles or {}; account.active=account.active or {}; account.portraits=nil; account.lastZones=account.lastZones or {}
     account.migrated=account.migrated or {}
     account.overallRuns=account.overallRuns or {}
     local name,realm
@@ -1473,7 +1430,7 @@ SlashCmdList.RCOMBATMETER=function(command)
     else showGuide() end
 end
 local events=CreateFrame("Frame")
-for _,event in ipairs({"ADDON_LOADED","PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED","ZONE_CHANGED_NEW_AREA","UI_SCALE_CHANGED","DISPLAY_SIZE_CHANGED","DAMAGE_METER_COMBAT_SESSION_UPDATED","DAMAGE_METER_CURRENT_SESSION_UPDATED","DAMAGE_METER_RESET","LFG_COMPLETION_REWARD","CHALLENGE_MODE_COMPLETED","PLAYER_TARGET_CHANGED","UPDATE_MOUSEOVER_UNIT","NAME_PLATE_UNIT_ADDED"}) do
+for _,event in ipairs({"ADDON_LOADED","PLAYER_LOGIN","PLAYER_ENTERING_WORLD","PLAYER_REGEN_DISABLED","PLAYER_REGEN_ENABLED","ZONE_CHANGED_NEW_AREA","UI_SCALE_CHANGED","DISPLAY_SIZE_CHANGED","DAMAGE_METER_COMBAT_SESSION_UPDATED","DAMAGE_METER_CURRENT_SESSION_UPDATED","DAMAGE_METER_RESET","LFG_COMPLETION_REWARD","CHALLENGE_MODE_COMPLETED"}) do
     pcall(events.RegisterEvent,events,event)
 end
 local dirty,zoneAt,elapsed,checkElapsed= true,nil,0,0
@@ -1486,14 +1443,10 @@ events:SetScript("OnEvent",function(_,event,arg)
         live=UnitAffectingCombat("player") or false
         zoneAt=GetTime()+0.8
         if event=="PLAYER_ENTERING_WORLD" then layout(); dirty=true end
-    elseif event=="PLAYER_TARGET_CHANGED" then captureMob("target")
-    elseif event=="UPDATE_MOUSEOVER_UNIT" then captureMob("mouseover")
-    elseif event=="NAME_PLATE_UNIT_ADDED" and type(arg)=="string" then captureMob(arg)
     elseif event=="PLAYER_REGEN_DISABLED" then
-        captureMob("target")
         live=true; dirty=true
         for _,f in pairs(windows) do if not f.historyID and MODES[db.windows[f.id].mode].session==1 then f.offset=0 end end
-    elseif event=="PLAYER_REGEN_ENABLED" then live=false; dirty=true; captureMob("target")
+    elseif event=="PLAYER_REGEN_ENABLED" then live=false; dirty=true
     elseif event=="UI_SCALE_CHANGED" or event=="DISPLAY_SIZE_CHANGED" then layout(); dirty=true
     elseif event=="LFG_COMPLETION_REWARD" or event=="CHALLENGE_MODE_COMPLETED" then
         -- Keep the final run visible until the player actually leaves the instance.
@@ -1506,7 +1459,6 @@ events:SetScript("OnEvent",function(_,event,arg)
 end)
 events:SetScript("OnUpdate",function(_,dt)
     if not db then return end
-    tickMob(dt)
     local w,h=screenSize()
     if w and (layoutPending or w~=lastLayoutWidth or h~=lastLayoutHeight) then
         layout(); dirty=true
@@ -1529,16 +1481,6 @@ events:SetScript("OnUpdate",function(_,dt)
     if zoneAt and GetTime()>=zoneAt then zoneAt=nil; checkZone(); dirty=true end
     if checkElapsed>=1 then
         checkElapsed=0
-        if not mobCandidate then
-            captureMob("target")
-            if not mobCandidate and live and SetPortraitTextureFromCreatureDisplayID then
-                -- Nameplate unit tokens are normal client-provided unit references.
-                for i=1,40 do
-                    captureMob("nameplate"..i)
-                    if mobCandidate then break end
-                end
-            end
-        end
         if pendingReset then performReset() end
         if not zoneAt then checkZone() end
         performOverallReset()
