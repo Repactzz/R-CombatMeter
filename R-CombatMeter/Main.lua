@@ -911,7 +911,7 @@ layout=function()
             f:SetPoint("TOPLEFT",UIParent,"TOPLEFT",x,y)
         end
         local m=MODES[c.mode]
-        f.mode.t:SetText(m.title.."  v"); decorate(f.mode,m.icon,m.color,true); f.amountHead:SetText(m.amount); f.rateHead:SetText(m.rate)
+        f.mode.t:SetText(m.title.."  v"); decorate(f.mode,m.icon,m.color,false); f.amountHead:SetText(m.amount); f.rateHead:SetText(m.rate)
         paintLock(f.lock,locked(id))
         f.accent:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
         f.brand:SetTextColor(ACC[1],ACC[2],ACC[3])
