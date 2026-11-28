@@ -1,4 +1,4 @@
-R-CombatMeter | v1.0.11
+R-CombatMeter | v1.0.12
 World of Warcraft: Forever
 
 LANGUAGE
