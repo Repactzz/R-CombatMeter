@@ -54,9 +54,19 @@ local function rect(parent, layer, r,g,b,a)
     local t=parent:CreateTexture(nil,layer or "BACKGROUND")
     t:SetColorTexture(r,g,b,a or 1); return t
 end
-local function label(parent, size, r,g,b, align)
+-- A bundled Unicode face covers dynamic names across locales, without
+-- inspecting their text (which may be secret combat data).
+local NAME_FONT="Interface\\AddOns\\"..ADDON.."\\Fonts\\RCMNameSans-Regular.ttf"
+local function setLabelFont(l,size,international)
+    if international then
+        local ok=pcall(l.SetFont,l,NAME_FONT,size,"")
+        if ok then return end
+    end
+    l:SetFont(STANDARD_TEXT_FONT,size,"")
+end
+local function label(parent, size, r,g,b, align, international)
     local l=parent:CreateFontString(nil,"OVERLAY","GameFontHighlightSmall")
-    l:SetFont(STANDARD_TEXT_FONT,size or 11,"")
+    setLabelFont(l,size or 11,international)
     l:SetTextColor(r or .88,g or .91,b or .95)
     l:SetJustifyH(align or "LEFT")
     l:SetWordWrap(false)
@@ -386,7 +396,7 @@ local function createRow(f,i)
     local top=CreateFrame("Frame",nil,r); top:SetAllPoints(); top:SetFrameLevel(r.bar:GetFrameLevel()+1)
     r.icon=top:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(20,20); r.icon:SetPoint("LEFT",1,0)
     r.rank=label(top,10,.76,.82,.85,"CENTER"); r.rank:SetPoint("LEFT",24,0); r.rank:SetWidth(20); r.rank:SetText(i)
-    r.name=label(top,12,1,1,1); r.name:SetPoint("LEFT",47,0); r.name:SetMaxLines(1)
+    r.name=label(top,12,1,1,1,nil,true); r.name:SetPoint("LEFT",47,0); r.name:SetMaxLines(1)
     r.amount=label(top,12,.97,.98,1,"RIGHT")
     r.rate=label(top,12,.85,.91,.94,"RIGHT")
     r.percent=label(top,11,.77,.85,.89,"RIGHT")
@@ -455,7 +465,7 @@ local function updateWindow(f,data,active)
     if num(duration) then f.timer:SetFormattedText("%02d:%02d",math.floor(duration/60),math.floor(duration%60)) else f.timer:SetText(mode.short) end
 end
 local DEMO_CLASSES={"PALADIN","ROGUE","MAGE","WARRIOR","HUNTER","PRIEST","DRUID","SHAMAN"}
-local DEMO_NAMES={"Repact","Fenrir","Wilmer","Eure","Astra","Lunaris","Thorn","Zephyr"}
+local DEMO_NAMES={"Repact","Алексей","Éléonore","王小明","김민수","山田太郎","Łukasz","Αλέξης"}
 local function availableHistory()
     local entries={}
     if not C_DamageMeter or not C_DamageMeter.GetAvailableCombatSessions then return entries end
@@ -664,7 +674,7 @@ local function createSpellRow(p,i)
     r.icon=top:CreateTexture(nil,"ARTWORK"); r.icon:SetSize(20,20); r.icon:SetPoint("LEFT",1,0)
     r.share=label(top,11,.84,.90,.95,"RIGHT"); r.share:SetPoint("RIGHT",-8,0); r.share:SetWidth(52)
     r.amount=label(top,12,1,1,1,"RIGHT"); r.amount:SetPoint("RIGHT",r.share,"LEFT",-8,0); r.amount:SetWidth(90)
-    r.name=label(top,12,1,1,1); r.name:SetPoint("LEFT",27,0); r.name:SetPoint("RIGHT",r.amount,"LEFT",-8,0); r.name:SetMaxLines(1)
+    r.name=label(top,12,1,1,1,nil,true); r.name:SetPoint("LEFT",27,0); r.name:SetPoint("RIGHT",r.amount,"LEFT",-8,0); r.name:SetMaxLines(1)
     return r
 end
 local function detailKey(source)
@@ -793,8 +803,8 @@ showDetail=function(f,row)
         p.line=rect(p,"OVERLAY",1,1,1,1); p.line:SetPoint("TOPLEFT"); p.line:SetPoint("TOPRIGHT"); p.line:SetHeight(2)
         local close=button(p,"X",25,25,function() p:Hide() end); p.close=close
         close:SetFrameStrata("HIGH"); close:SetFrameLevel(p:GetFrameLevel()+4); close:SetPoint("TOPRIGHT",-5,-6)
-        p.title=label(p,14,1,1,1); p.title:SetPoint("TOPLEFT",10,-5); p.title:SetPoint("TOPRIGHT",close,"TOPLEFT",-6,1); p.title:SetMaxLines(1)
-        p.sub=label(p,10,.72,.83,.88); p.sub:SetPoint("TOPLEFT",10,-22); p.sub:SetPoint("TOPRIGHT",-36,-22); p.sub:SetMaxLines(1)
+        p.title=label(p,14,1,1,1,nil,true); p.title:SetPoint("TOPLEFT",10,-5); p.title:SetPoint("TOPRIGHT",close,"TOPLEFT",-6,1); p.title:SetMaxLines(1)
+        p.sub=label(p,10,.72,.83,.88,nil,true); p.sub:SetPoint("TOPLEFT",10,-22); p.sub:SetPoint("TOPRIGHT",-36,-22); p.sub:SetMaxLines(1)
         local a=label(p,10,.67,.78,.82); a:SetPoint("TOPLEFT",12,-39); a:SetText(L.ABILITY)
         local c=label(p,10,.67,.78,.82,"RIGHT"); c:SetPoint("TOPRIGHT",-14,-39); c:SetWidth(52); c:SetText(L.SHARE)
         local b=label(p,10,.67,.78,.82,"RIGHT"); b:SetPoint("RIGHT",c,"LEFT",-8,0); b:SetWidth(90); b:SetText(L.TOTAL)
@@ -807,7 +817,8 @@ showDetail=function(f,row)
     -- Never reparent to a meter; geometry is linked solely by SetPoint.
     p:SetFrameStrata("HIGH"); p:SetFrameLevel(100)
     p.owner,p.anchorRow,p.anchorSet=f,row,false
-    local name=readable(source.name) and source.name or L.PLAYER
+    local name=source.name
+    if not secret(name) and type(name)~="string" then name=L.PLAYER end
     p.ctx={mode=m,history=f.historyID,demo=demo and not f.historyID,key=key,
         guid=readable(source.sourceGUID) and source.sourceGUID or nil,
         creature=num(source.sourceCreatureID) and source.sourceCreatureID or nil,
@@ -1006,7 +1017,7 @@ makeWindow=function(id)
     f.amountHead=label(cols,10,.60,.70,.77,"RIGHT"); f.amountHead:SetPoint("RIGHT",f.rateHead,"LEFT",-10,0); f.amountHead:SetWidth(92)
     f.empty=label(f,12,.55,.65,.73,"CENTER"); f.empty:SetPoint("TOPLEFT",10,-TOP); f.empty:SetPoint("BOTTOMRIGHT",-10,FOOT); f.empty:SetText(L.READY_TEXT)
     local footer=CreateFrame("Frame",nil,f); footer:SetPoint("BOTTOMLEFT",6,2); footer:SetPoint("BOTTOMRIGHT",-6,2); footer:SetHeight(18)
-    f.footer=label(footer,10,.59,.69,.76); f.footer:SetPoint("LEFT",3,0); f.footer:SetPoint("RIGHT",footer,"RIGHT",-125,0)
+    f.footer=label(footer,10,.59,.69,.76,nil,true); f.footer:SetPoint("LEFT",3,0); f.footer:SetPoint("RIGHT",footer,"RIGHT",-125,0)
     f.timer=label(footer,10,.72,.82,.87,"RIGHT"); f.timer:SetPoint("RIGHT",-23,0)
     f.resize=button(footer,"/",18,17,function() end,L.RESIZE_TOOLTIP)
     f.resize:SetPoint("RIGHT")
@@ -1145,6 +1156,7 @@ showMenu=function(anchor,id,kind)
         local b=menu.items[i]
         if not b then b=button(menu,"",258,24,function() end); menu.items[i]=b end
         b:SetWidth(menuWidth-10); b:ClearAllPoints(); b:SetPoint("TOPLEFT",5,-5-(i-1)*26); b.t:SetText(opt[1])
+        setLabelFont(b.t,11,kind=="history" or kind=="historyPage")
         decorate(b,opt[3],opt[4],opt[5])
         if (kind=="history" or kind=="historyPage") and opt[1]~=L.PREV_PAGE and opt[1]~=L.NEXT_PAGE then
             b.t:ClearAllPoints(); b.t:SetPoint("LEFT",8,0); b.t:SetPoint("RIGHT",-5,0); b.t:SetJustifyH("LEFT")
@@ -1263,7 +1275,7 @@ showGuide=function()
         section(396,L.PROFILES_SECTION)
         local active=label(guide,12,.64,.74,.80); active:SetPoint("TOPLEFT",22,-420); active:SetText(L.ACTIVE_PROFILE)
         guide.profiles=button(guide,L.PROFILES,496,32,function() showProfiles() end)
-        guide.profiles:SetPoint("TOPLEFT",22,-442)
+        guide.profiles:SetPoint("TOPLEFT",22,-442); setLabelFont(guide.profiles.t,11,true)
         local function closeSettings()
             db.guideDone=true; demo=false
             if profilePanel then profilePanel:Hide() end
@@ -1363,7 +1375,7 @@ showProfiles=function()
         p.items={}
         for i=1,7 do
             local b=button(p,"",440,30,function() end); b:SetPoint("TOPLEFT",15,-98-(i-1)*33)
-            p.items[i]=b
+            setLabelFont(b.t,11,true); p.items[i]=b
         end
         p.page=label(p,11,.65,.75,.81); p.page:SetPoint("TOPLEFT",15,-335)
         local new=button(p,L.OWN_PROFILE,440,28,function()
