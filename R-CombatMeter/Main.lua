@@ -38,7 +38,7 @@ end
 local function modeSupported(m)
     return m.kind~=9 or not (Enum and Enum.DamageMeterType) or Enum.DamageMeterType.Deaths~=nil
 end
-local ROW, TOP, FOOT, GAP = 25, 57, 23, 5
+local ROW, TOP, FOOT, GAP = 25, 57, 23, 0
 local MINW, MAXW, MAXROWS, MAXWINDOWS = 390, 760, 40, 12
 local refresh, layout, showMenu, showGuide, makeWindow
 local draggingRoot, resizeDrag, dockPreview, dragState
@@ -1176,6 +1176,15 @@ local function preset(n)
     end
     layout(); refresh()
 end
+local function paintClose()
+    if not guide or not guide.finish then return end
+    local b=guide.finish
+    b.bg:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
+    -- Choose a readable label for both dark and bright custom accent colors.
+    local luminance=.2126*ACC[1]+.7152*ACC[2]+.0722*ACC[3]
+    local v=luminance>.53 and .055 or 1
+    b.t:SetTextColor(v,v,v)
+end
 local function updateTheme()
     layout(); refresh()
     if guide then
@@ -1183,6 +1192,7 @@ local function updateTheme()
         for _,t in ipairs(guide.accentLabels) do t:SetTextColor(ACC[1],ACC[2],ACC[3]) end
         guide.accentColor.swatch:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
         guide.headerColor.swatch:SetColorTexture(HEADER[1],HEADER[2],HEADER[3],1)
+        paintClose()
     end
 end
 local function chooseColor(key,target)
@@ -1204,7 +1214,7 @@ showGuide=function()
     if menu then menu:Hide() end
     if not guide then
         guide=CreateFrame("Frame","RCombatMeterGuide",UIParent)
-        guide:SetSize(540,635); guide:SetPoint("CENTER"); guide:SetFrameStrata("DIALOG"); guide:SetClampedToScreen(true)
+        guide:SetSize(540,560); guide:SetPoint("CENTER"); guide:SetFrameStrata("DIALOG"); guide:SetClampedToScreen(true)
         guide:EnableMouse(true); guide:SetMovable(true); guide:RegisterForDrag("LeftButton")
         guide:SetScript("OnDragStart",guide.StartMoving); guide:SetScript("OnDragStop",guide.StopMovingOrSizing)
         local bg=rect(guide,"BACKGROUND",.055,.072,.095,.99); bg:SetAllPoints()
@@ -1212,53 +1222,62 @@ showGuide=function()
         guide.accentLabels={}
         local line=rect(guide,"ARTWORK",ACC[1],ACC[2],ACC[3],1); guide.accentLine=line; line:SetPoint("TOPLEFT",1,-1); line:SetPoint("TOPRIGHT",-1,-1); line:SetHeight(3)
         local kicker=label(guide,11,ACC[1],ACC[2],ACC[3]); kicker:SetPoint("TOPLEFT",22,-19); kicker:SetText("R-COMBATMETER"); table.insert(guide.accentLabels,kicker)
-        local title=label(guide,24,1,1,1); title:SetPoint("TOPLEFT",22,-40); title:SetText(L.GUIDE_TITLE)
-        local sub=label(guide,12,.64,.74,.80); sub:SetPoint("TOPLEFT",22,-78); sub:SetText(L.GUIDE_SUB)
-        local function paragraph(y,titleText,body)
+        guide.author=label(guide,12,.64,.74,.80); guide.author:SetPoint("TOPLEFT",22,-37); guide.author:SetText("by Repact")
+        guide.title=label(guide,24,1,1,1); guide.title:SetPoint("TOPLEFT",22,-57); guide.title:SetText(L.GUIDE_TITLE)
+        guide.sub=label(guide,12,.64,.74,.80); guide.sub:SetPoint("TOPLEFT",22,-92); guide.sub:SetText(L.GUIDE_SUB)
+        local function section(y,titleText)
             local t=label(guide,13,ACC[1],ACC[2],ACC[3]); t:SetPoint("TOPLEFT",22,-y); t:SetText(titleText); table.insert(guide.accentLabels,t)
-            local p=label(guide,12,.82,.87,.91); p:SetWordWrap(true); p:SetJustifyV("TOP"); p:SetPoint("TOPLEFT",22,-y-22); p:SetWidth(496); p:SetText(body)
+            return t
         end
-        paragraph(112,L.LAYOUT, L.LAYOUT_BODY)
-        local single=button(guide,L.PRESET_ONE,152,32,function() preset(1) end); single:SetPoint("TOPLEFT",22,-183)
-        local dual=button(guide,L.PRESET_TWO,152,32,function() preset(2) end); dual:SetPoint("LEFT",single,"RIGHT",10,0)
-        local triple=button(guide,L.PRESET_THREE,172,32,function() preset(3) end); triple:SetPoint("LEFT",dual,"RIGHT",10,0)
-        paragraph(235,L.AUTOMATION, L.AUTOMATION_BODY)
-        guide.auto=button(guide,"",246,31,function()
+        local function divider(y)
+            local d=rect(guide,"ARTWORK",.29,.36,.40,.85)
+            d:SetPoint("TOPLEFT",22,-y); d:SetPoint("TOPRIGHT",-22,-y); d:SetHeight(1)
+        end
+        section(124,L.AUTOMATION)
+        local body=label(guide,12,.82,.87,.91); body:SetWordWrap(true); body:SetJustifyV("TOP"); body:SetPoint("TOPLEFT",22,-146); body:SetWidth(496); body:SetText(L.AUTOMATION_BODY)
+        guide.auto=button(guide,"",496,32,function()
             db.autoReset=not db.autoReset; showGuide()
-        end); guide.auto:SetPoint("TOPLEFT",22,-306)
-        guide.preview=button(guide,"",242,31,function()
-            demo=not demo; if demo then demoClock=0 end; showGuide(); refresh()
-        end); guide.preview:SetPoint("LEFT",guide.auto,"RIGHT",8,0)
-        paragraph(355,L.LIVE_DATA, L.LIVE_BODY)
-        local colorTitle=label(guide,13,ACC[1],ACC[2],ACC[3])
-        colorTitle:SetPoint("TOPLEFT",22,-432); colorTitle:SetText(L.COLORS)
-        table.insert(guide.accentLabels,colorTitle)
+        end); guide.auto:SetPoint("TOPLEFT",22,-195)
+        divider(245)
+        section(261,L.APPEARANCE)
         local function colorButton(title,key,target,w)
             local b=button(guide,title,w,32,function() chooseColor(key,target) end)
             b.swatch=rect(b,"OVERLAY",target[1],target[2],target[3],1)
             b.swatch:SetPoint("LEFT",9,0); b.swatch:SetSize(16,16)
+            b.t:ClearAllPoints(); b.t:SetPoint("LEFT",28,0); b.t:SetPoint("RIGHT",-5,0)
             return b
         end
         guide.accentColor=colorButton(L.ACCENT,"accentColor",ACC,176)
-        guide.accentColor:SetPoint("TOPLEFT",22,-457)
+        guide.accentColor:SetPoint("TOPLEFT",22,-287)
         guide.headerColor=colorButton(L.HEADER,"headerColor",HEADER,176)
         guide.headerColor:SetPoint("LEFT",guide.accentColor,"RIGHT",8,0)
-        local reset=button(guide,L.DEFAULT,128,32,function()
+        guide.resetColors=button(guide,L.DEFAULT,128,32,function()
             for i=1,3 do ACC[i]=DEFAULT_ACC[i]; HEADER[i]=DEFAULT_HEADER[i] end
             db.accentColor=nil; db.headerColor=nil; updateTheme()
         end)
-        reset:SetPoint("LEFT",guide.headerColor,"RIGHT",8,0)
+        guide.resetColors:SetPoint("LEFT",guide.headerColor,"RIGHT",8,0)
+        guide.preview=button(guide,"",496,32,function()
+            demo=not demo; if demo then demoClock=0 end; showGuide(); refresh()
+        end); guide.preview:SetPoint("TOPLEFT",22,-330)
+        divider(380)
+        section(396,L.PROFILES_SECTION)
+        local active=label(guide,12,.64,.74,.80); active:SetPoint("TOPLEFT",22,-420); active:SetText(L.ACTIVE_PROFILE)
         guide.profiles=button(guide,L.PROFILES,496,32,function() showProfiles() end)
-        guide.profiles:SetPoint("TOPLEFT",22,-505)
-        local finish=button(guide,L.FINISH,496,35,function()
-            db.guideDone=true; demo=false; guide:Hide(); refresh()
-        end); finish:SetPoint("BOTTOMLEFT",22,19)
-        finish.bg:SetColorTexture(.12,.38,.36,1)
-        local x=button(guide,"X",25,25,function() db.guideDone=true; demo=false; guide:Hide(); refresh() end); x:SetPoint("TOPRIGHT",-10,-10)
+        guide.profiles:SetPoint("TOPLEFT",22,-442)
+        local function closeSettings()
+            db.guideDone=true; demo=false
+            if profilePanel then profilePanel:Hide() end
+            guide:Hide(); refresh()
+        end
+        guide.finish=button(guide,L.FINISH,496,35,closeSettings); guide.finish:SetPoint("BOTTOMLEFT",22,19)
+        guide.finish:SetScript("OnEnter",function() paintClose(); guide.finish.bg:SetAlpha(.85) end)
+        guide.finish:SetScript("OnLeave",function() guide.finish.bg:SetAlpha(1); paintClose() end)
+        local x=button(guide,"X",25,25,closeSettings); x:SetPoint("TOPRIGHT",-10,-10)
     end
-    guide.profiles.t:SetText(L.PROFILES.."  •  "..(activeProfile or ""))
+    guide.profiles.t:SetText((activeProfile or "").."   ›")
     guide.auto.t:SetText(L.AUTO_RESET..(db.autoReset and L.ON or L.OFF))
     guide.preview.t:SetText(L.DEMO_PREVIEW..(demo and L.ON or L.OFF))
+    paintClose()
     guide:Show()
 end
 local function clone(t)
@@ -1410,7 +1429,8 @@ local function init()
             OnAccept=function() requestReset(L.MANUAL) end,
         }
     end
-    if not db.guideDone then demo=true; showGuide() end
+    -- New characters start with one live meter, not a mandatory setup screen.
+    db.guideDone=true
     refresh()
 end
 SLASH_RCOMBATMETER1="/rcm"
