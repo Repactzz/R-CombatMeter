@@ -35,8 +35,7 @@ BEDIENUNG
 - Untere rechte Ecke im entsperrten Zustand ziehen:
   Höhe und Breite aller verbundenen Fenster gleichzeitig ändern.
   Die Zeilenzahl wird an die verfügbare Bildschirmhöhe angepasst.
-- Schriftrollen-Icon im Header: verfügbare Kämpfe mit Gegnerporträts auswählen.
-  Porträts werden beim Erfassen sichtbarer Gegner gespeichert; sonst erscheint ein neutrales Symbol.
+- Schriftrollen-Icon im Header: verfügbare Kämpfe auswählen.
   Live kehrt zur aktuellen Anzeige zurück.
 - Spielerzeilen anklicken: ein angedocktes, größenangepasstes Fähigkeitenpanel öffnet sich oberhalb der Zeile. Erneut anklicken zum Schließen. Bei zu wenig Platz wird das Panel verkleinert oder unterhalb geöffnet.
   Der Verlauf enthält die vom Spiel gespeicherten Sitzungen bis zum Reset.
