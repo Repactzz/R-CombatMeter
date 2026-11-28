@@ -1,4 +1,4 @@
-R-CombatMeter  |  v1.0.10
+R-CombatMeter  |  v1.0.11
 WoW Forever 1.60.1 / Interface 16001
 ==================================
 
@@ -9,8 +9,7 @@ INSTALLATION
    Die .toc-Datei muss direkt in R-CombatMeter liegen,
    nicht in einem zusätzlichen Unterordner.
 3. WoW starten, Addon aktivieren oder /reload eingeben.
-4. Beim ersten Laden öffnet sich der Setup-Guide.
-   Wähle das Layout und klicke auf FERTIG / SPIELEN.
+4. Beim ersten Laden erscheint ein Schaden-Fenster. Weitere Fenster über + hinzufügen.
 
 SPRACHE
 Deutsch bei deutschem WoW-Client, sonst Englisch.
@@ -39,7 +38,7 @@ BEDIENUNG
   Live kehrt zur aktuellen Anzeige zurück.
 - Spielerzeilen anklicken: ein angedocktes, größenangepasstes Fähigkeitenpanel öffnet sich oberhalb der Zeile. Erneut anklicken zum Schließen. Bei zu wenig Platz wird das Panel verkleinert oder unterhalb geöffnet.
   Der Verlauf enthält die vom Spiel gespeicherten Sitzungen bis zum Reset.
-- Im Guide lassen sich Akzent- und Headerfarbe per Farbauswahl einstellen.
+- In den Einstellungen lassen sich Akzent- und Headerfarbe per Farbauswahl einstellen.
 - Die animierte Demo-Vorschau simuliert wechselnde Ranglisten und Balken.
 - Mausrad über dem Meter: weitere Spieler anzeigen.
 - Türkiser Markierungsstrich: eigener Charakter.
@@ -49,7 +48,7 @@ BEDIENUNG
   Positionen, Modi, Größen, Verknüpfungen, Sperren und Farben bleiben nach /reload erhalten.
 
 CHATBEFEHLE
-/rcm        Guide erneut öffnen
+/rcm        Einstellungen öffnen
 /rcm demo   Beispieldaten ein- oder ausschalten
 /rcm hide   alle Fenster ein- oder ausblenden
 /rcm lock   sämtliche Gruppen sperren / entsperren
