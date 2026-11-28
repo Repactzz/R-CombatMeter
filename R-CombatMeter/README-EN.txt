@@ -1,4 +1,4 @@
-R-CombatMeter | v1.0.10
+R-CombatMeter | v1.0.11
 World of Warcraft: Forever
 
 LANGUAGE
@@ -13,12 +13,12 @@ CONTROLS
 - Lock the group with the padlock. Drag the lower-right corner to resize the group.
 - Click the scroll icon to select past fights retained by the game, or return to live data.
 - Click a player row to open an attached ability panel above that row, matching the meter size; click again to close. At the screen edge it may shrink or open below.
-- Open the guide to change accent and header colors, layout, or demo preview.
+- Open Settings to change accent and header colors, automation, demo preview or profiles.
 - Settings > Profiles: select, reset or delete account-wide character profiles.
 - Existing per-character settings migrate on first login. Changes are saved to the active profile.
 
 COMMANDS
-/rcm        Open guide / settings
+/rcm        Open settings
 /rcm demo   Toggle animated demo preview
 /rcm hide   Toggle all windows
 /rcm lock   Toggle group locks
