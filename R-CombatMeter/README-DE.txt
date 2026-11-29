@@ -1,4 +1,4 @@
-R-CombatMeter  |  v1.0.12
+R-CombatMeter  |  v1.0.13
 WoW Forever 1.60.1 / Interface 16001
 ==================================
 
@@ -16,6 +16,7 @@ Deutsch bei deutschem WoW-Client, sonst Englisch.
 Die Sprache wird beim Laden automatisch erkannt.
 
 BEDIENUNG
+- Minikarten-Symbol: Linksklick für Einstellungen, Rechtsklick zum Ein-/Ausblenden der Meter; ziehen zum Verschieben. Die Position wird im aktiven Profil gespeichert.
 - Modus im Header wählen:
   Schaden                = aktueller Kampf, Schaden und DPS
   Schaden gesamt         = gesamter Schaden und Gesamt-DPS
@@ -38,7 +39,8 @@ BEDIENUNG
   Live kehrt zur aktuellen Anzeige zurück.
 - Spielerzeilen anklicken: ein angedocktes, größenangepasstes Fähigkeitenpanel öffnet sich oberhalb der Zeile. Erneut anklicken zum Schließen. Bei zu wenig Platz wird das Panel verkleinert oder unterhalb geöffnet.
   Der Verlauf enthält die vom Spiel gespeicherten Sitzungen bis zum Reset.
-- In den Einstellungen lassen sich Akzent- und Headerfarbe per Farbauswahl einstellen.
+  Geöffnete Fähigkeitsdetails aktualisieren sich automatisch, sobald Kampfdaten verfügbar sind.
+- In den Einstellungen lassen sich Akzent- und Headerfarbe per Farbauswahl einstellen. Im Akzentfarben-Menü gibt es zusätzlich einen animierten RGB-Modus.
 - Die animierte Demo-Vorschau simuliert wechselnde Ranglisten und Balken.
 - Mausrad über dem Meter: weitere Spieler anzeigen.
 - Türkiser Markierungsstrich: eigener Charakter.
@@ -52,6 +54,7 @@ CHATBEFEHLE
 /rcm demo   Beispieldaten ein- oder ausschalten
 /rcm hide   alle Fenster ein- oder ausblenden
 /rcm lock   sämtliche Gruppen sperren / entsperren
+/rcm check  Native Aktionsdaten (aktuell/gesamt) prüfen
 /rcm reset  gemeinsame Kampfdaten nach Bestätigung löschen
 
 AUTOMATIK

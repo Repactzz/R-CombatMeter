@@ -24,7 +24,11 @@ local MODES = {
     {title=L.INTERRUPTS, short=L.INTERRUPTS, amount=L.COUNT, rate="", session=1, kind=5, count=true},
     {title=L.DISPELS, short=L.DISPELS, amount=L.COUNT, rate="", session=1, kind=6, count=true},
     {title=L.DEATHS, short=L.DEATHS, amount=L.COUNT, rate="", session=1, kind=9, count=true},
+    {title=L.INTERRUPTS_OVERALL, short=L.INTERRUPTS_OVERALL, amount=L.COUNT, rate="", session=0, kind=5, count=true},
+    {title=L.DISPELS_OVERALL, short=L.DISPELS_OVERALL, amount=L.COUNT, rate="", session=0, kind=6, count=true},
+    {title=L.DEATHS_OVERALL, short=L.DEATHS_OVERALL, amount=L.COUNT, rate="", session=0, kind=9, count=true},
 }
+local MODE_ORDER={1,2,3,4,5,8,6,9,7,10}
 local modeStyle={
     [0]={{1,.48,.32},ICONS.."Ability_Warrior_SavageBlow"},
     [2]={{.40,.93,.55},ICONS.."Spell_Holy_Heal"},
@@ -35,14 +39,31 @@ local modeStyle={
 for _,m in ipairs(MODES) do
     m.color,m.icon=unpack(modeStyle[m.kind])
 end
+local utilityEnumNames={[5]="Interrupts",[6]="Dispels",[9]="Deaths"}
+local function modeKind(m)
+    local names=Enum and Enum.DamageMeterType
+    if m.count and names then return names[utilityEnumNames[m.kind]] end
+    return m.kind
+end
 local function modeSupported(m)
-    return m.kind~=9 or not (Enum and Enum.DamageMeterType) or Enum.DamageMeterType.Deaths~=nil
+    return modeKind(m)~=nil
+end
+local function sessionKind(m)
+    local e=Enum and Enum.DamageMeterSessionType
+    if m.count and e then
+        if m.session==0 then return e.Overall else return e.Current end
+    end
+    return m.session
 end
 local ROW, TOP, FOOT, GAP = 25, 57, 23, 0
 local MINW, MAXW, MAXROWS, MAXWINDOWS = 390, 760, 40, 12
 local refresh, layout, showMenu, showGuide, makeWindow
 local draggingRoot, resizeDrag, dockPreview, dragState
 local cursorUI
+local minimapButton
+local accentPanel
+local rgbPhase,rgbElapsed=0,0
+local updateMinimap, ensureMinimap
 local layoutPending=false
 local lastLayoutWidth,lastLayoutHeight
 local function clamp(n,a,b) return math.max(a,math.min(b,n)) end
@@ -50,6 +71,52 @@ local function secret(v) return issecretvalue and issecretvalue(v) or false end
 local function readable(v) return not secret(v) and v ~= nil end
 local function num(v) return readable(v) and type(v)=="number" end
 local function msg(s) print("|cff59d8c6R-CombatMeter|r: "..s) end
+-- Query the exact selected native session; do not silently substitute a
+-- different fight or count a cast without a confirmed native action.
+local function readUtility(m,historyID)
+    if not modeSupported(m) then return nil,"unsupported" end
+    if not C_DamageMeter then return nil,"unavailable" end
+    local kind=modeKind(m)
+    local function query(fn,session)
+        if not fn or session==nil then return nil,"unavailable" end
+        local ok,v=pcall(fn,session,kind)
+        if not ok then return nil,"unavailable" end
+        if secret(v) then return nil,"restricted" end
+        if type(v)~="table" then return nil,"unavailable" end
+        if secret(v.combatSources) then return nil,"restricted" end
+        if type(v.combatSources)~="table" then return nil,"unavailable" end
+        return v,"ok"
+    end
+    if historyID then return query(C_DamageMeter.GetCombatSessionFromID,historyID) end
+    local data,status=query(C_DamageMeter.GetCombatSessionFromType,sessionKind(m))
+    -- The native overall session also has ID 0. When the type query is
+    -- unavailable, the documented ID query addresses the same aggregate.
+    if m.session==0 and status=="unavailable" then
+        return query(C_DamageMeter.GetCombatSessionFromID,0)
+    end
+    return data,status
+end
+local utilityTitles={[5]=L.INTERRUPTS,[6]=L.DISPELS,[9]=L.DEATHS}
+local utilityEmpty={[5]=L.NO_INTERRUPTS,[6]=L.NO_DISPELS,[9]=L.NO_DEATHS}
+local function utilityDiagnostic()
+    -- Read-only comparison of the public native current and overall totals.
+    -- Never inspect protected fields or print character names.
+    local function describe(m)
+        local data,status=readUtility(m)
+        if status=="unsupported" then return L.MODE_UNAVAILABLE end
+        if status=="restricted" then return L.COUNT_RESTRICTED end
+        if not data then return L.COUNT_API_UNAVAILABLE end
+        local v=data.totalAmount
+        if secret(v) then return L.COUNT_RESTRICTED end
+        if not num(v) then return L.COUNT_API_UNAVAILABLE end
+        return string.format(L.COUNT_DIAG_RESULT,v,#data.combatSources)
+    end
+    msg(L.COUNT_DIAG_TITLE)
+    for i=5,7 do
+        local m=MODES[i]; local overall=MODES[i+3]
+        msg(utilityTitles[m.kind]..": "..L.CURRENT_FIGHT.." = "..describe(m).." | "..L.OVERALL_FIGHTS.." = "..describe(overall))
+    end
+end
 local function rect(parent, layer, r,g,b,a)
     local t=parent:CreateTexture(nil,layer or "BACKGROUND")
     t:SetColorTexture(r,g,b,a or 1); return t
@@ -411,11 +478,12 @@ local function createRow(f,i)
     end)
     r:Hide(); return r
 end
-local function updateWindow(f,data,active)
+local function updateWindow(f,data,active,status)
     local c=db.windows[f.id]; local mode=MODES[c.mode]
     if secret(data) or type(data)~="table" then data=nil end
     local sources=data and data.combatSources
     if secret(sources) or type(sources)~="table" then sources=nil end
+    f.detailSources=sources
     local n=sources and #sources or 0
     f.offset=clamp(f.offset or 0,0,math.max(0,n-c.rows))
     local total=data and data.totalAmount
@@ -456,7 +524,14 @@ local function updateWindow(f,data,active)
     end
     for i=c.rows+1,#f.rows do f.rows[i].source=nil; f.rows[i]:Hide() end
     f.empty:SetShown(n==0)
-    f.empty:SetText(demo and L.NO_DEMO or (not modeSupported(mode) and L.MODE_UNAVAILABLE or (not C_DamageMeter and L.NO_API or L.WAIT_DATA)))
+    local emptyText=demo and L.NO_DEMO or (not modeSupported(mode) and L.MODE_UNAVAILABLE or (not C_DamageMeter and L.NO_API or L.WAIT_DATA))
+    if mode.count and not demo then
+        if status=="restricted" then emptyText=L.COUNT_RESTRICTED
+        elseif status=="unsupported" then emptyText=L.MODE_UNAVAILABLE
+        elseif status=="unavailable" then emptyText=L.COUNT_API_UNAVAILABLE
+        elseif status=="ok" then emptyText=utilityEmpty[mode.kind] end
+    end
+    f.empty:SetText(emptyText)
     f.state:SetText(demo and "DEMO" or (active and "LIVE" or L.READY))
     f.state:SetTextColor(active and .40 or .62,active and .92 or .70,active and .79 or .77)
     local shown=n>0 and string.format("%d-%d / %d",f.offset+1,math.min(n,f.offset+c.rows),n) or L.ZERO_PLAYERS
@@ -655,10 +730,17 @@ local function fetchDetails(ctx)
     if not ctx.guid and not ctx.creature then return end
     local fn,session
     if ctx.history then fn=C_DamageMeter.GetCombatSessionSourceFromID; session=ctx.history
-    else fn=C_DamageMeter.GetCombatSessionSourceFromType; session=ctx.mode.session end
-    if not fn then return end
-    local ok,v=pcall(fn,session,ctx.mode.kind,ctx.guid,ctx.creature)
-    if not ok and ctx.guid then ok,v=pcall(fn,session,ctx.mode.kind,ctx.guid) end
+    else fn=C_DamageMeter.GetCombatSessionSourceFromType; session=sessionKind(ctx.mode) end
+    local function query(api,segment)
+        if not api or segment==nil then return false,nil end
+        local ok,v=pcall(api,segment,modeKind(ctx.mode),ctx.guid,ctx.creature)
+        if not ok and ctx.guid then ok,v=pcall(api,segment,modeKind(ctx.mode),ctx.guid) end
+        return ok,v
+    end
+    local ok,v=query(fn,session)
+    if ctx.mode.count and ctx.mode.session==0 and not ctx.history and (not ok or (not secret(v) and type(v)~="table")) then
+        ok,v=query(C_DamageMeter.GetCombatSessionSourceFromID,0)
+    end
     if ok and not secret(v) and type(v)=="table" then return localOverallDetails(v,ctx) end
 end
 local function createSpellRow(p,i)
@@ -677,27 +759,83 @@ local function createSpellRow(p,i)
     r.name=label(top,12,1,1,1,nil,true); r.name:SetPoint("LEFT",27,0); r.name:SetPoint("RIGHT",r.amount,"LEFT",-8,0); r.name:SetMaxLines(1)
     return r
 end
-local function detailKey(source)
+-- Keep only readable identity fields. A name-only or local-player
+-- selection can become a GUID-based selection after the client releases
+-- protected data; never infer identity from rank, class or a secret value.
+local function detailIdentity(source)
     if secret(source) or type(source)~="table" then return end
-    if readable(source.sourceGUID) and type(source.sourceGUID)=="string" and source.sourceGUID~="" then return "g:"..source.sourceGUID end
-    if num(source.sourceCreatureID) and source.sourceCreatureID>0 then return "c:"..source.sourceCreatureID end
-    if readable(source.name) and type(source.name)=="string" then return "n:"..source.name end
+    local guid=publicString(source.sourceGUID)
+    local name=publicString(source.name)
+    local creature=num(source.sourceCreatureID) and source.sourceCreatureID>0 and source.sourceCreatureID or nil
+    return {guid=guid and guid~="" and guid or nil,name=name and name~="" and name or nil,
+        creature=creature,own=readable(source.isLocalPlayer) and source.isLocalPlayer==true or false}
+end
+local function identityKnown(identity)
+    return identity and (identity.guid or identity.own or identity.name or identity.creature)
+end
+local function identityMatches(identity,source)
+    local candidate=detailIdentity(source)
+    if not identityKnown(identity) or not candidate then return false end
+    -- The GUID, when both are readable, is the strongest identity check.
+    if identity.guid and candidate.guid then return identity.guid==candidate.guid end
+    if identity.own then return candidate.own end
+    if identity.name and candidate.name then return identity.name==candidate.name end
+    if identity.creature and candidate.creature then return identity.creature==candidate.creature end
+    return false
+end
+local function resolveDetailSource(f,ctx)
+    if not identityKnown(ctx.identity) then return nil end
+    local sources=f.detailSources
+    if secret(sources) or type(sources)~="table" then return end
+    local found,rank
+    local protectedIdentity=false
+    for i,source in ipairs(sources) do
+        if secret(source) or (type(source)=="table" and
+            (secret(source.sourceGUID) or secret(source.name) or secret(source.sourceCreatureID))) then
+            protectedIdentity=true
+        end
+        if identityMatches(ctx.identity,source) then
+            -- A name or creature may be shared; don't show the wrong player.
+            if found then return nil,nil,"ambiguous" end
+            found,rank=source,i
+        end
+    end
+    if not found then return nil,nil,protectedIdentity and "restricted" or "missing" end
+    local i=rank-(f.offset or 0)
+    local row=f.rows[i]
+    if not row or not row:IsShown() or i>db.windows[f.id].rows then return nil,nil,"offscreen" end
+    local identity=detailIdentity(found)
+    -- Promote the original public identity only after an unambiguous match.
+    ctx.identity.guid=ctx.identity.guid or identity.guid
+    ctx.identity.name=ctx.identity.name or identity.name
+    ctx.identity.creature=ctx.identity.creature or identity.creature
+    ctx.identity.own=ctx.identity.own or identity.own
+    ctx.guid=identity.guid
+    ctx.creature=identity.creature
+    if ctx.demo and num(found.totalAmount) then ctx.amount=found.totalAmount end
+    if ctx.mode.kind==0 and ctx.mode.session==0 and not ctx.history then
+        ctx.runKey=publicString(found.runKey)
+    end
+    return row,found
 end
 local function positionDetail(p)
     local f,ctx=p.owner,p.ctx
     if not f or not ctx or not db or db.hidden or windows[f.id]~=f or not db.windows[f.id] or not f:IsShown()
         or MODES[db.windows[f.id].mode]~=ctx.mode or f.historyID~=ctx.history
         or (demo and not f.historyID)~=ctx.demo then return false end
-    -- Follow the selected player when the ranking moves. Never attach to a
-    -- different player merely because the same physical row was recycled.
-    local row
-    if ctx.key then
-        for i=1,db.windows[f.id].rows do
-            local candidate=f.rows[i]
-            if candidate and candidate:IsShown() and detailKey(candidate.source)==ctx.key then row=candidate; break end
+    local row,source,reason=resolveDetailSource(f,ctx)
+    ctx.needsSelection=not identityKnown(ctx.identity)
+    ctx.awaitingIdentity=not row and live and reason=="restricted"
+    if ctx.needsSelection or ctx.awaitingIdentity then
+        -- We cannot track an entirely opaque non-local player across a new
+        -- ranking. Keep the explanatory panel only on the original row while
+        -- restricted; request an explicit selection when it becomes readable.
+        if p.anchorRow and p.anchorRow:IsShown() and p.anchorRow.source then
+            row=p.anchorRow
         end
-    elseif p.anchorRow and p.anchorRow:IsShown() and p.anchorRow.source and not detailKey(p.anchorRow.source) then
-        row=p.anchorRow
+        ctx.guid,ctx.creature=nil,nil
+    elseif source then
+        p.title:SetText(source.name)
     end
     if not row then return false end
     local width,height=f:GetWidth(),f:GetHeight()
@@ -735,7 +873,7 @@ refreshDetail=function()
     if not detail or not detail:IsShown() or not detail.ctx then return end
     local ctx=detail.ctx
     if not positionDetail(detail) then detail:Hide(); return end
-    local data=fetchDetails(ctx)
+    local data=not ctx.needsSelection and not ctx.awaitingIdentity and fetchDetails(ctx) or nil
     local spells=data and data.combatSpells
     if secret(spells) or type(spells)~="table" then spells=nil end
     local n=spells and #spells or 0
@@ -765,17 +903,18 @@ refreshDetail=function()
         else r:Hide() end
     end
     detail.empty:SetShown(n==0)
-    detail.empty:SetText(live and L.DETAIL_COMBAT or L.DETAIL_UNAVAILABLE)
+    if ctx.needsSelection and not live then detail.empty:SetText(L.DETAIL_SELECT_AGAIN)
+    else detail.empty:SetText(live and L.DETAIL_COMBAT or L.DETAIL_UNAVAILABLE) end
     detail.footer:SetText(n>0 and (string.format("%d–%d / %d",detail.offset+1,math.min(n,detail.offset+detail.visibleRows),n).."  •  "..L.SCROLL) or "")
 end
 showDetail=function(f,row)
     local source=row and row.source
     if secret(source) or type(source)~="table" then return end
     local m=MODES[db.windows[f.id].mode]
-    local key=detailKey(source)
+    local identity=detailIdentity(source)
     if detail and detail:IsShown() and detail.owner==f and detail.ctx
         and detail.ctx.mode==m and detail.ctx.history==f.historyID
-        and ((key and detail.ctx.key==key) or (not key and not detail.ctx.key and detail.anchorRow==row)) then
+        and (identityMatches(detail.ctx.identity,source) or (not identityKnown(detail.ctx.identity) and not identityKnown(identity) and detail.anchorRow==row)) then
         detail:Hide(); return
     end
     if not detail then
@@ -819,11 +958,11 @@ showDetail=function(f,row)
     p.owner,p.anchorRow,p.anchorSet=f,row,false
     local name=source.name
     if not secret(name) and type(name)~="string" then name=L.PLAYER end
-    p.ctx={mode=m,history=f.historyID,demo=demo and not f.historyID,key=key,
-        guid=readable(source.sourceGUID) and source.sourceGUID or nil,
-        creature=num(source.sourceCreatureID) and source.sourceCreatureID or nil,
+    p.ctx={mode=m,history=f.historyID,demo=demo and not f.historyID,identity=identity,
+        guid=identity.guid,
+        creature=identity.creature,
         amount=num(source.totalAmount) and source.totalAmount or nil,
-        runKey=not f.historyID and m.kind==0 and m.session==0 and source.runKey or nil}
+        runKey=not f.historyID and m.kind==0 and m.session==0 and publicString(source.runKey) or nil}
     p.title:SetText(name); p.sub:SetText(m.title.."  •  "..(f.historyName or L.LIVE_CURRENT))
     p.line:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
     p.offset,p.targetHeight=0,nil
@@ -838,12 +977,16 @@ showDetail=function(f,row)
 end
 refresh=function()
     if not db or db.hidden then return end
-    local cache={}
+    local cache,cacheStatus={},{}
     for id,f in pairs(windows) do
         if f:IsShown() then
             local m=db.windows[id].mode; local key=f.historyID and (m..":"..f.historyID) or m; local data=cache[key]
             if data==nil then
-                if not modeSupported(MODES[m]) and not demo then
+                if MODES[m].count and (not demo or f.historyID) then
+                    local status
+                    data,status=readUtility(MODES[m],f.historyID)
+                    cacheStatus[key]=status
+                elseif not modeSupported(MODES[m]) and not demo then
                     data=nil
                 elseif f.historyID then
                     if C_DamageMeter and C_DamageMeter.GetCombatSessionFromID then
@@ -859,7 +1002,7 @@ refresh=function()
                 if m==2 and not f.historyID and not demo then data=localOverall(data) end
                 cache[key]=data or false
             end
-            updateWindow(f,data or nil,live and not demo and not f.historyID)
+            updateWindow(f,data or nil,live and not demo and not f.historyID,cacheStatus[key])
             if m==2 and not f.historyID and not demo and overallRun and (overallRun.pending or overallFrozen) then
                 f.state:SetText(L.OVERALL_PAUSED)
                 f.footer:SetText(overallRun.pending and L.OVERALL_PENDING or L.OVERALL_AFTER_COMBAT)
@@ -872,7 +1015,7 @@ refresh=function()
                 f.state:SetText("HIST."); f.state:SetTextColor(ACC[1],ACC[2],ACC[3])
                 f.mode.t:SetText(MODES[m].title.."  v")
                 f.footer:SetText(f.historyName or L.HISTORY)
-                if not data then f.empty:SetText(L.FIGHT_UNAVAILABLE) end
+                if not data and not MODES[m].count then f.empty:SetText(L.FIGHT_UNAVAILABLE) end
             end
         end
     end
@@ -991,7 +1134,7 @@ makeWindow=function(id)
     local headBg=rect(header,"BACKGROUND",HEADER[1],HEADER[2],HEADER[3],1); f.headBg=headBg; headBg:SetAllPoints()
     header:EnableMouse(true); header:RegisterForDrag("LeftButton")
     header:SetScript("OnDragStart",function() startMove(id) end); header:SetScript("OnDragStop",function() stopMove(id) end)
-    local brand=label(header,11,ACC[1],ACC[2],ACC[3]); f.brand=brand; brand:SetPoint("LEFT",8,0); brand:SetText("RM")
+    local brand=label(header,11,ACC[1],ACC[2],ACC[3]); f.brand=brand; brand:SetPoint("LEFT",8,0); brand:SetText("RCM")
     f.mode=button(header,"",182,25,function(b) showMenu(b,id,"mode") end,L.MODE_TOOLTIP)
     f.mode:SetPoint("LEFT",brand,"RIGHT",8,0)
     f.controls=button(header,"+",26,25,function(b) showMenu(b,id,"windows") end,L.WINDOW_CONTROL)
@@ -1122,7 +1265,8 @@ showMenu=function(anchor,id,kind)
         if historyPage>1 then item(L.PREV_PAGE,function() historyPage=historyPage-1; showMenu(anchor,id,"historyPage") end) end
         if historyPage<pages then item(L.NEXT_PAGE,function() historyPage=historyPage+1; showMenu(anchor,id,"historyPage") end) end
     elseif kind=="mode" then
-        for i,m in ipairs(MODES) do
+        for _,i in ipairs(MODE_ORDER) do
+            local m=MODES[i]
             local mode=i
             item((db.windows[id].mode==mode and "> " or "   ")..m.title,function()
                 db.windows[id].mode=mode; windows[id].offset=0; layout(); refresh()
@@ -1197,30 +1341,129 @@ local function paintClose()
     local v=luminance>.53 and .055 or 1
     b.t:SetTextColor(v,v,v)
 end
-local function updateTheme()
-    layout(); refresh()
+local function staticAccent()
+    local saved=db and db.accentColor
+    local out={}
+    for i=1,3 do out[i]=type(saved)=="table" and num(saved[i]) and clamp(saved[i],0,1) or DEFAULT_ACC[i] end
+    return out
+end
+local function restoreAccent()
+    local c=staticAccent()
+    for i=1,3 do ACC[i]=c[i] end
+end
+local function paintAccent()
+    -- Only recolor the small visible accent elements. Never re-layout windows
+    -- or query combat data as the hue animates.
+    for id,f in pairs(windows) do
+        if f:IsShown() then
+            f.accent:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
+            f.brand:SetTextColor(ACC[1],ACC[2],ACC[3])
+            paintLock(f.lock,locked(id))
+            if f.historyID then f.state:SetTextColor(ACC[1],ACC[2],ACC[3]) end
+            for _,row in ipairs(f.rows) do
+                if row.mark:IsShown() then row.mark:SetColorTexture(ACC[1],ACC[2],ACC[3],1) end
+            end
+        end
+    end
+    if detail and detail:IsShown() then detail.line:SetColorTexture(ACC[1],ACC[2],ACC[3],1) end
+    if dockPreview and dockPreview:IsShown() then
+        dockPreview.halo:SetColorTexture(ACC[1],ACC[2],ACC[3],.24)
+        dockPreview.inner:SetColorTexture(ACC[1],ACC[2],ACC[3],.55)
+        dockPreview.core:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
+    end
     if guide then
         guide.accentLine:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
         for _,t in ipairs(guide.accentLabels) do t:SetTextColor(ACC[1],ACC[2],ACC[3]) end
         guide.accentColor.swatch:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
-        guide.headerColor.swatch:SetColorTexture(HEADER[1],HEADER[2],HEADER[3],1)
         paintClose()
     end
+    if accentPanel then accentPanel.swatch:SetColorTexture(ACC[1],ACC[2],ACC[3],1) end
+end
+local function updateTheme()
+    layout(); refresh(); paintAccent()
+    if guide then
+        guide.accentColor.t:SetText(L.ACCENT..(db.rgbAccent and " • RGB" or ""))
+        guide.headerColor.swatch:SetColorTexture(HEADER[1],HEADER[2],HEADER[3],1)
+    end
+    if accentPanel then accentPanel.rgb.t:SetText(L.RGB_MODE..(db.rgbAccent and L.ON or L.OFF)) end
+end
+local function tickRGB(dt)
+    if not db.rgbAccent then return end
+    rgbPhase=(rgbPhase+dt/9)%1
+    rgbElapsed=rgbElapsed+dt
+    if rgbElapsed<1/30 then return end
+    rgbElapsed=0
+    if db.hidden and not (guide and guide:IsShown()) then return end
+    -- HSV hue wheel, full saturation softened for readable accent text.
+    local h=rgbPhase*6
+    local x=1-math.abs(h%2-1)
+    local r,g,b
+    if h<1 then r,g,b=1,x,0 elseif h<2 then r,g,b=x,1,0
+    elseif h<3 then r,g,b=0,1,x elseif h<4 then r,g,b=0,x,1
+    elseif h<5 then r,g,b=x,0,1 else r,g,b=1,0,x end
+    ACC[1],ACC[2],ACC[3]=.22+.78*r,.22+.78*g,.22+.78*b
+    paintAccent()
 end
 local function chooseColor(key,target)
     if not ColorPickerFrame or not ColorPickerFrame.SetupColorPickerAndShow then
         msg(L.COLOR_UNAVAILABLE); return
     end
-    local old={target[1],target[2],target[3]}
+    local profile=db
+    local isAccent=key=="accentColor"
+    local old=isAccent and staticAccent() or {target[1],target[2],target[3]}
+    local wasRGB=profile.rgbAccent
     local function apply(a,b,c)
+        if db~=profile then return end
+        if isAccent then profile.rgbAccent=false end
         target[1],target[2],target[3]=a,b,c
-        db[key]={a,b,c}; updateTheme()
+        profile[key]={a,b,c}; updateTheme()
     end
     ColorPickerFrame:SetupColorPickerAndShow({
         r=old[1],g=old[2],b=old[3],hasOpacity=false,
         swatchFunc=function() apply(ColorPickerFrame:GetColorRGB()) end,
-        cancelFunc=function() apply(old[1],old[2],old[3]) end
+        cancelFunc=function()
+            if db~=profile then return end
+            apply(old[1],old[2],old[3])
+            if isAccent then profile.rgbAccent=wasRGB; updateTheme() end
+        end
     })
+end
+local function showAccentMenu()
+    if accentPanel and accentPanel:IsShown() then accentPanel:Hide(); return end
+    if not accentPanel then
+        local p=CreateFrame("Frame",nil,guide); accentPanel=p
+        p:SetSize(210,105); p:SetFrameStrata("DIALOG"); p:SetFrameLevel(guide:GetFrameLevel()+20)
+        p:EnableMouse(true); p:SetClampedToScreen(true)
+        local bg=rect(p,"BACKGROUND",.055,.072,.095,1); bg:SetAllPoints(); border(p,.25,.43,.45,1)
+        local title=label(p,12,.83,.88,.92); title:SetPoint("TOPLEFT",10,-9); title:SetText(L.ACCENT)
+        p.swatch=rect(p,"ARTWORK",ACC[1],ACC[2],ACC[3],1); p.swatch:SetSize(14,14); p.swatch:SetPoint("TOPRIGHT",-10,-8)
+        p.static=button(p,L.STATIC_COLOR,190,28,function()
+            p:Hide(); chooseColor("accentColor",ACC)
+        end); p.static:SetPoint("TOPLEFT",10,-30)
+        p.rgb=button(p,"",190,28,function()
+            db.rgbAccent=not db.rgbAccent
+            if db.rgbAccent then rgbPhase=0; rgbElapsed=0; tickRGB(1/30)
+            else restoreAccent() end
+            updateTheme(); p:Hide()
+        end); p.rgb:SetPoint("TOPLEFT",10,-64)
+    end
+    accentPanel:ClearAllPoints(); accentPanel:SetPoint("BOTTOMLEFT",guide.accentColor,"TOPLEFT",0,4)
+    accentPanel.rgb.t:SetText(L.RGB_MODE..(db.rgbAccent and L.ON or L.OFF))
+    accentPanel.swatch:SetColorTexture(ACC[1],ACC[2],ACC[3],1)
+    accentPanel:Show()
+end
+local function closeSettings()
+    if not guide then return end
+    db.guideDone=true; demo=false
+    if accentPanel then accentPanel:Hide() end
+    if profilePanel then profilePanel:Hide() end
+    guide:Hide(); refresh()
+end
+local function toggleMeters()
+    if not db then return end
+    db.hidden=not db.hidden
+    if db.hidden then if detail then detail:Hide() end; if menu then menu:Hide() end end
+    layout(); refresh()
 end
 showGuide=function()
     if menu then menu:Hide() end
@@ -1253,7 +1496,10 @@ showGuide=function()
         divider(245)
         section(261,L.APPEARANCE)
         local function colorButton(title,key,target,w)
-            local b=button(guide,title,w,32,function() chooseColor(key,target) end)
+            local b=button(guide,title,w,32,function()
+                if key=="accentColor" then showAccentMenu()
+                else if accentPanel then accentPanel:Hide() end; chooseColor(key,target) end
+            end)
             b.swatch=rect(b,"OVERLAY",target[1],target[2],target[3],1)
             b.swatch:SetPoint("LEFT",9,0); b.swatch:SetSize(16,16)
             b.t:ClearAllPoints(); b.t:SetPoint("LEFT",28,0); b.t:SetPoint("RIGHT",-5,0)
@@ -1265,7 +1511,9 @@ showGuide=function()
         guide.headerColor:SetPoint("LEFT",guide.accentColor,"RIGHT",8,0)
         guide.resetColors=button(guide,L.DEFAULT,128,32,function()
             for i=1,3 do ACC[i]=DEFAULT_ACC[i]; HEADER[i]=DEFAULT_HEADER[i] end
-            db.accentColor=nil; db.headerColor=nil; updateTheme()
+            db.accentColor=nil; db.headerColor=nil; db.rgbAccent=false
+            if accentPanel then accentPanel:Hide() end
+            updateTheme()
         end)
         guide.resetColors:SetPoint("LEFT",guide.headerColor,"RIGHT",8,0)
         guide.preview=button(guide,"",496,32,function()
@@ -1276,21 +1524,112 @@ showGuide=function()
         local active=label(guide,12,.64,.74,.80); active:SetPoint("TOPLEFT",22,-420); active:SetText(L.ACTIVE_PROFILE)
         guide.profiles=button(guide,L.PROFILES,496,32,function() showProfiles() end)
         guide.profiles:SetPoint("TOPLEFT",22,-442); setLabelFont(guide.profiles.t,11,true)
-        local function closeSettings()
-            db.guideDone=true; demo=false
-            if profilePanel then profilePanel:Hide() end
-            guide:Hide(); refresh()
-        end
         guide.finish=button(guide,L.FINISH,496,35,closeSettings); guide.finish:SetPoint("BOTTOMLEFT",22,19)
         guide.finish:SetScript("OnEnter",function() paintClose(); guide.finish.bg:SetAlpha(.85) end)
         guide.finish:SetScript("OnLeave",function() guide.finish.bg:SetAlpha(1); paintClose() end)
         local x=button(guide,"X",25,25,closeSettings); x:SetPoint("TOPRIGHT",-10,-10)
     end
+    guide.accentColor.t:SetText(L.ACCENT..(db.rgbAccent and " • RGB" or ""))
     guide.profiles.t:SetText((activeProfile or "").."   ›")
     guide.auto.t:SetText(L.AUTO_RESET..(db.autoReset and L.ON or L.OFF))
     guide.preview.t:SetText(L.DEMO_PREVIEW..(demo and L.ON or L.OFF))
     paintClose()
     guide:Show()
+end
+-- Native minimap button. Store the angle, not screen coordinates, so the
+-- icon follows the minimap even when the UI is moved or scaled.
+local MINIMAP_DEFAULT_ANGLE=315
+updateMinimap=function()
+    if not db or not minimapButton or not Minimap then return end
+    local w,h=Minimap:GetWidth(),Minimap:GetHeight()
+    if not num(w) or not num(h) or w<=0 or h<=0 then return end
+    local angle=db.minimapAngle
+    if not num(angle) or angle~=angle or angle==math.huge or angle==-math.huge then angle=MINIMAP_DEFAULT_ANGLE end
+    local x,y=math.cos(math.rad(angle)),math.sin(math.rad(angle))
+    -- Square minimap replacements: project onto their edge instead.
+    if GetMinimapShape then
+        local ok,shape=pcall(GetMinimapShape)
+        if ok and readable(shape) and shape=="SQUARE" then
+            local d=math.max(math.abs(x),math.abs(y))
+            x,y=x/d,y/d
+        end
+    end
+    minimapButton:ClearAllPoints()
+    minimapButton:SetPoint("CENTER",Minimap,"CENTER",x*w/2,y*h/2)
+end
+local function dragMinimap()
+    if not db or not Minimap then return end
+    local mx,my=Minimap:GetCenter()
+    local x,y=GetCursorPosition()
+    local scale=Minimap:GetEffectiveScale()
+    if not num(mx) or not num(my) or not num(x) or not num(y) or not num(scale) or scale<=0 then return end
+    x,y=x/scale-mx,y/scale-my
+    if x==0 and y==0 then return end
+    local angle
+    if math.atan2 then angle=math.atan2(y,x)
+    elseif x>0 then angle=math.atan(y/x)
+    elseif x<0 then angle=math.atan(y/x)+(y>=0 and math.pi or -math.pi)
+    else angle=y>0 and math.pi/2 or -math.pi/2 end
+    db.minimapAngle=math.deg(angle)%360
+    updateMinimap()
+end
+ensureMinimap=function()
+    if not db or not Minimap then return end
+    if not minimapButton then
+        local b=CreateFrame("Button","RCombatMeterMinimapButton",Minimap)
+        minimapButton=b
+        b:SetSize(31,31)
+        b:SetFrameStrata("MEDIUM"); b:SetFrameLevel(Minimap:GetFrameLevel()+8)
+        b:EnableMouse(true); b:RegisterForClicks("LeftButtonUp","RightButtonUp")
+        b:RegisterForDrag("LeftButton")
+        b:SetHighlightTexture(136477)
+        local background=b:CreateTexture(nil,"BACKGROUND")
+        background:SetSize(22,22); background:SetPoint("CENTER",1,1)
+        background:SetTexture("Interface\\Minimap\\UI-Minimap-Background")
+        b.icon=b:CreateTexture(nil,"ARTWORK")
+        b.icon:SetSize(22,22); b.icon:SetPoint("CENTER",1,1)
+        b.icon:SetTexture("Interface\\AddOns\\"..ADDON.."\\Media\\MinimapIcon.tga")
+        local ring=b:CreateTexture(nil,"OVERLAY")
+        ring:SetSize(53,53); ring:SetPoint("TOPLEFT",0,0); ring:SetTexture(136430)
+        b:SetScript("OnEnter",function(self)
+            if self.dragging or not GameTooltip then return end
+            GameTooltip:SetOwner(self,"ANCHOR_LEFT")
+            GameTooltip:SetText(L.MINIMAP_TOOLTIP)
+            GameTooltip:Show()
+        end)
+        b:SetScript("OnLeave",function() if GameTooltip then GameTooltip:Hide() end end)
+        b:SetScript("OnMouseDown",function(self) self.skipClick=false end)
+        b:SetScript("OnClick",function(self,which)
+            if self.dragging or self.skipClick or not db then return end
+            if which=="RightButton" then toggleMeters()
+            elseif guide and guide:IsShown() then closeSettings()
+            else showGuide() end
+        end)
+        local function stopDrag(self)
+            if not self.dragging then return end
+            dragMinimap()
+            self.dragging=false; self.skipClick=true
+            self:SetScript("OnUpdate",nil)
+        end
+        b:SetScript("OnDragStart",function(self)
+            if not db then return end
+            self.dragging=true; self.skipClick=true
+            if GameTooltip then GameTooltip:Hide() end
+            dragMinimap()
+            self:SetScript("OnUpdate",function(s)
+                if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then stopDrag(s)
+                else dragMinimap() end
+            end)
+        end)
+        b:SetScript("OnDragStop",stopDrag)
+        b:SetScript("OnHide",function(self)
+            self.dragging=false; self:SetScript("OnUpdate",nil)
+        end)
+        b:SetScript("OnShow",updateMinimap)
+        if Minimap.HookScript then pcall(Minimap.HookScript,Minimap,"OnSizeChanged",updateMinimap) end
+        b:Show()
+    end
+    updateMinimap()
 end
 local function clone(t)
     if type(t)~="table" then return t end
@@ -1305,7 +1644,10 @@ applyProfile=function(name)
     for _,f in pairs(windows) do f:Hide() end
     windows={}
     activeProfile=name; account.active[characterKey]=name
+    if minimapButton then minimapButton.dragging=false; minimapButton:SetScript("OnUpdate",nil) end
+    if accentPanel then accentPanel:Hide() end
     db=account.profiles[name]
+    rgbPhase,rgbElapsed=0,0
     local function restore(target,key,defaults)
         local saved=db[key]
         for i=1,3 do target[i]=type(saved)=="table" and type(saved[i])=="number" and clamp(saved[i],0,1) or defaults[i] end
@@ -1326,6 +1668,7 @@ applyProfile=function(name)
         layout()
     end
     updateTheme()
+    ensureMinimap()
     if guide and guide:IsShown() then showGuide() end
     refresh()
 end
@@ -1449,10 +1792,10 @@ SLASH_RCOMBATMETER1="/rcm"
 SlashCmdList.RCOMBATMETER=function(command)
     if not db then return end
     local cmd=command:lower():match("^%s*(%S*)") or ""
-    if cmd=="hide" then
-        db.hidden=not db.hidden
-        if db.hidden then if detail then detail:Hide() end; if menu then menu:Hide() end end
-        layout(); refresh()
+    if cmd=="check" then
+        utilityDiagnostic()
+    elseif cmd=="hide" then
+        toggleMeters()
     elseif cmd=="demo" then demo=not demo; if demo then demoClock=0 end; if guide and guide:IsShown() then showGuide() end; refresh()
     elseif cmd=="reset" then if StaticPopup_Show then StaticPopup_Show("RCOMBATMETER_RESET") else requestReset(L.MANUAL) end
     elseif cmd=="lock" then
@@ -1469,17 +1812,18 @@ local dirty,zoneAt,elapsed,checkElapsed= true,nil,0,0
 events:SetScript("OnEvent",function(_,event,arg)
     if event=="ADDON_LOADED" and arg==ADDON then
         init()
-    elseif event=="PLAYER_LOGIN" and not db then init()
+    elseif event=="PLAYER_LOGIN" then
+        if not db then init() else ensureMinimap() end
     elseif not db then return
     elseif event=="PLAYER_ENTERING_WORLD" or event=="ZONE_CHANGED_NEW_AREA" then
         live=UnitAffectingCombat("player") or false
         zoneAt=GetTime()+0.8
-        if event=="PLAYER_ENTERING_WORLD" then layout(); dirty=true end
+        if event=="PLAYER_ENTERING_WORLD" then ensureMinimap(); layout(); dirty=true end
     elseif event=="PLAYER_REGEN_DISABLED" then
         live=true; dirty=true
         for _,f in pairs(windows) do if not f.historyID and MODES[db.windows[f.id].mode].session==1 then f.offset=0 end end
-    elseif event=="PLAYER_REGEN_ENABLED" then live=false; dirty=true
-    elseif event=="UI_SCALE_CHANGED" or event=="DISPLAY_SIZE_CHANGED" then layout(); dirty=true
+    elseif event=="PLAYER_REGEN_ENABLED" then live=false; dirty=true; elapsed=math.max(elapsed,.20)
+    elseif event=="UI_SCALE_CHANGED" or event=="DISPLAY_SIZE_CHANGED" then ensureMinimap(); layout(); dirty=true
     elseif event=="LFG_COMPLETION_REWARD" or event=="CHALLENGE_MODE_COMPLETED" then
         -- Keep the final run visible until the player actually leaves the instance.
         dirty=true
@@ -1508,6 +1852,7 @@ events:SetScript("OnUpdate",function(_,dt)
         tickResize()
         if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then endResize() end
     end
+    if db.rgbAccent then tickRGB(dt) end
     if demo then demoClock=demoClock+dt end
     elapsed=elapsed+dt; checkElapsed=checkElapsed+dt
     if zoneAt and GetTime()>=zoneAt then zoneAt=nil; checkZone(); dirty=true end
