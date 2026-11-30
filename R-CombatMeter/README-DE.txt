@@ -1,4 +1,4 @@
-R-CombatMeter  |  v1.0.13
+R-CombatMeter  |  v1.0.14
 WoW Forever 1.60.1 / Interface 16001
 ==================================
 

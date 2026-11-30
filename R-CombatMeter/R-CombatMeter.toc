@@ -2,7 +2,7 @@
 ## Title: |cff59d8c6R-CombatMeter|r
 ## Notes: Modern damage and healing meter for WoW Forever.
 ## Author: Repact
-## Version: 1.0.13
+## Version: 1.0.14
 ## SavedVariables: RCombatMeterProfiles
 ## SavedVariablesPerCharacter: RCombatMeterDB
 Locale.lua

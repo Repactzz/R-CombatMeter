@@ -443,9 +443,25 @@ local function setIcon(row,source)
         row.icon:SetTexture(134400); row.icon:SetTexCoord(.08,.92,.08,.92)
     end
 end
+-- Use the game's native presentation API for protected live combat numbers.
+-- Static breakpoints preserve the RCM K/M/B style without inspecting secret values.
+local numberAbbrevOptions={
+    locale="enUS",
+    breakpointData={
+        {breakpoint=1000000000, significandDivisor=10000000, fractionDivisor=100, abbreviation="B", abbreviationIsGlobal=false},
+        {breakpoint=1000000, significandDivisor=10000, fractionDivisor=100, abbreviation="M", abbreviationIsGlobal=false},
+        {breakpoint=1000, significandDivisor=100, fractionDivisor=10, abbreviation="K", abbreviationIsGlobal=false},
+        {breakpoint=1, significandDivisor=1, fractionDivisor=1, abbreviation="", abbreviationIsGlobal=false},
+    },
+}
+local function nativeValueText(fs,v)
+    -- The result may itself be secret; pass it directly to the display.
+    fs:SetText(AbbreviateNumbers(v,numberAbbrevOptions))
+end
 local function valueText(fs,v)
     if secret(v) then
-        -- Native rendering only; never inspect, format in Lua or calculate secret numbers.
+        -- Older clients may not support native secret-safe abbreviation.
+        if type(AbbreviateNumbers)=="function" and pcall(nativeValueText,fs,v) then return end
         fs:SetFormattedText("%.0f",v)
     elseif num(v) then
         if v>=1000000000 then fs:SetFormattedText("%.2fB",v/1000000000)
